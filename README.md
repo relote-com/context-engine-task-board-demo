@@ -187,3 +187,9 @@ Cloudflare Workers · Hono · D1 · React · Tailwind. Two ideas carry the whole
 | `src/worker/mcp.ts` | talking to the engine — caching, failures, permissions |
 | `src/worker/tasks.ts` | reading and writing tasks |
 | `src/client/` | the board |
+
+---
+
+## License
+
+MIT — see [LICENSE](LICENSE). Clone it, change it, ship it.
