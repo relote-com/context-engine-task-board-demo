@@ -10,6 +10,12 @@ reads the engine's data **as them**, using the same token for both halves.
   with the access token from part 1. Abilities are probed, tools are discovered, and
   the UI is built from what the token actually holds.
 
+**The engine is the database.** Tasks are `task` entities living in the engine — read
+through `list-tool` / `entity-tool`, created with `create-task-tool`, completed with
+`complete-task-tool`. There is no local copy of a task. D1 holds only what the engine
+cannot hold for us: this app's login sessions, the local user records keyed on the OIDC
+`sub`, in-flight PKCE material, and the read cache.
+
 Stack: Cloudflare Workers · Hono · D1 · React 19 · Vite · Tailwind v4.
 
 ---
@@ -163,9 +169,20 @@ Two facts about this engine shape the board, both read from `tools/list` and
   optional `done_at`, plus tags and wikilink-derived entity links.
 
 So the columns are **derived** — Overdue / This week / Next 30 days / Later / Done —
-and engine cards are deliberately *not* drag-reorderable: there is no field a drag
-between date columns could write to. The one interaction that maps onto a real engine
-action is completion, so that is a control on the card.
+and cards are deliberately *not* drag-reorderable: there is no field a drag between
+date columns could write to, and faking it would be worse than omitting it. The
+interactions that *do* map onto real engine actions are the ones offered:
+
+| Board action | Engine call |
+| --- | --- |
+| Add a task | `create-task-tool` (title + optional `due_at`) |
+| Tick a card | `complete-task-tool` |
+| Untick a card | `uncomplete-task-tool` |
+
+The composer appears per column with that column's due window pre-filled, and not at
+all on Overdue or Done — you cannot file something as already late or already
+finished. All three writes need `events:emit`; without it the board is read-only and
+says so.
 
 `list-tool` returns slugs and a frontmatter summary but **no title**, and neither does
 `search-tool` (it returns refs and excerpts). Titles live on the entity, so a board
@@ -189,7 +206,7 @@ server and a plain JSON-RPC endpoint alike.
 ## Layout
 
 ```
-src/worker/    index.ts (routes) · oidc.ts · mcp.ts · db.ts
+src/worker/    index.ts (routes) · oidc.ts · mcp.ts · tasks.ts · db.ts
 src/client/    App.tsx · engine.ts (ability/tool shape handling) · components/
-migrations/    D1 schema
+migrations/    D1 schema — sessions, users, auth state, read cache
 ```

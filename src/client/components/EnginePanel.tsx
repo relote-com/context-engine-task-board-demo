@@ -23,7 +23,8 @@ interface Props {
   toolsError: string | null
   loading: boolean
   onRefresh: () => void
-  onAddCard: (title: string, description: string, engineRef: string) => Promise<void>
+  /** Creates a task on the engine from a record surfaced by a tool. */
+  onAddCard: (title: string) => Promise<void>
   onToolCalled: (name: string) => void
 }
 
@@ -368,11 +369,9 @@ function ToolRunner({
                     return (
                       <button
                         key={index}
-                        onClick={() =>
-                          void onAddCard(label, '```json\n' + JSON.stringify(row, null, 2) + '\n```', tool.name)
-                        }
+                        onClick={() => void onAddCard(label)}
                         className="block w-full truncate rounded-md bg-white/5 px-2 py-1.5 text-left text-[11px] text-slate-300 transition hover:bg-sky-500/10 hover:text-sky-200"
-                        title="Create a card from this record"
+                        title="Create a task on the engine from this record"
                       >
                         + {label}
                       </button>

@@ -10,17 +10,11 @@ import {
   startAuth,
 } from './oidc'
 import { McpError, TTL, callTool, invalidateForToken, listTools, probe, sweepCache } from './mcp'
-import { readTaskBoard, setTaskDone } from './tasks'
+import { createTask, readTaskBoard, setTaskDone } from './tasks'
 import {
   createSession,
   deleteSession,
-  getOrCreateBoard,
   getSession,
-  newId,
-  ownsCard,
-  ownsList,
-  readBoard,
-  reindex,
   saveAuthState,
   takeAuthState,
   updateSessionTokens,
@@ -97,7 +91,6 @@ app.get('/auth/callback', async (c) => {
     })
 
     const user = await upsertUser(c.env.DB, result.sub, result.name, result.email)
-    await getOrCreateBoard(c.env.DB, user.id)
 
     const sessionId = await createSession(c.env.DB, user.id, {
       accessToken: result.accessToken,
@@ -200,159 +193,6 @@ app.get('/api/me', async (c) => {
 })
 
 /* ------------------------------------------------------------------ */
-/* Board (local data)                                                  */
-/* ------------------------------------------------------------------ */
-
-app.get('/api/board', async (c) => c.json(await readBoard(c.env.DB, c.get('user').id)))
-
-app.post('/api/lists', async (c) => {
-  const user = c.get('user')
-  const { title } = await c.req.json<{ title?: string }>()
-  const clean = (title ?? '').trim()
-  if (!clean) return c.json({ error: 'title is required' }, 400)
-
-  const board = await getOrCreateBoard(c.env.DB, user.id)
-  const max = await c.env.DB.prepare('SELECT MAX(position) AS m FROM lists WHERE board_id = ?')
-    .bind(board.id)
-    .first<{ m: number | null }>()
-
-  await c.env.DB.prepare('INSERT INTO lists (id, board_id, title, position) VALUES (?, ?, ?, ?)')
-    .bind(newId('l_'), board.id, clean.slice(0, 120), (max?.m ?? -1) + 1)
-    .run()
-
-  return c.json(await readBoard(c.env.DB, user.id))
-})
-
-app.patch('/api/lists/:id', async (c) => {
-  const user = c.get('user')
-  const id = c.req.param('id')
-  if (!(await ownsList(c.env.DB, user.id, id))) return c.json({ error: 'not found' }, 404)
-
-  const { title } = await c.req.json<{ title?: string }>()
-  if (typeof title === 'string' && title.trim()) {
-    await c.env.DB.prepare('UPDATE lists SET title = ? WHERE id = ?')
-      .bind(title.trim().slice(0, 120), id)
-      .run()
-  }
-  return c.json(await readBoard(c.env.DB, user.id))
-})
-
-app.delete('/api/lists/:id', async (c) => {
-  const user = c.get('user')
-  const id = c.req.param('id')
-  if (!(await ownsList(c.env.DB, user.id, id))) return c.json({ error: 'not found' }, 404)
-  await c.env.DB.prepare('DELETE FROM cards WHERE list_id = ?').bind(id).run()
-  await c.env.DB.prepare('DELETE FROM lists WHERE id = ?').bind(id).run()
-  return c.json(await readBoard(c.env.DB, user.id))
-})
-
-app.post('/api/cards', async (c) => {
-  const user = c.get('user')
-  const body = await c.req.json<{ listId?: string; title?: string; description?: string; engineRef?: string }>()
-  const listId = body.listId ?? ''
-  const title = (body.title ?? '').trim()
-  if (!title) return c.json({ error: 'title is required' }, 400)
-  if (!(await ownsList(c.env.DB, user.id, listId))) return c.json({ error: 'not found' }, 404)
-
-  const max = await c.env.DB.prepare('SELECT MAX(position) AS m FROM cards WHERE list_id = ?')
-    .bind(listId)
-    .first<{ m: number | null }>()
-  const now = Date.now()
-
-  await c.env.DB.prepare(
-    'INSERT INTO cards (id, list_id, title, description, position, engine_ref, created_at, updated_at) ' +
-      'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-  )
-    .bind(
-      newId('c_'),
-      listId,
-      title.slice(0, 200),
-      (body.description ?? '').slice(0, 8000),
-      (max?.m ?? -1) + 10,
-      body.engineRef ?? null,
-      now,
-      now,
-    )
-    .run()
-
-  return c.json(await readBoard(c.env.DB, user.id))
-})
-
-app.patch('/api/cards/:id', async (c) => {
-  const user = c.get('user')
-  const id = c.req.param('id')
-  if (!(await ownsCard(c.env.DB, user.id, id))) return c.json({ error: 'not found' }, 404)
-
-  const body = await c.req.json<{
-    title?: string
-    description?: string
-    engineRef?: string | null
-    listId?: string
-    /** index within the destination list */
-    index?: number
-  }>()
-
-  if (typeof body.title === 'string' && body.title.trim()) {
-    await c.env.DB.prepare('UPDATE cards SET title = ?, updated_at = ? WHERE id = ?')
-      .bind(body.title.trim().slice(0, 200), Date.now(), id)
-      .run()
-  }
-  if (typeof body.description === 'string') {
-    await c.env.DB.prepare('UPDATE cards SET description = ?, updated_at = ? WHERE id = ?')
-      .bind(body.description.slice(0, 8000), Date.now(), id)
-      .run()
-  }
-  if (body.engineRef !== undefined) {
-    await c.env.DB.prepare('UPDATE cards SET engine_ref = ?, updated_at = ? WHERE id = ?')
-      .bind(body.engineRef, Date.now(), id)
-      .run()
-  }
-
-  if (typeof body.listId === 'string') {
-    if (!(await ownsList(c.env.DB, user.id, body.listId))) return c.json({ error: 'not found' }, 404)
-    const previous = await c.env.DB.prepare('SELECT list_id FROM cards WHERE id = ?')
-      .bind(id)
-      .first<{ list_id: string }>()
-
-    // Position halfway between neighbours, then normalise the destination list.
-    const index = Math.max(0, body.index ?? 0)
-    const siblings = await c.env.DB.prepare(
-      'SELECT id, position FROM cards WHERE list_id = ? AND id != ? ORDER BY position, rowid',
-    )
-      .bind(body.listId, id)
-      .all<{ id: string; position: number }>()
-    const rows = siblings.results ?? []
-    const before = index > 0 ? (rows[index - 1]?.position ?? (rows.at(-1)?.position ?? 0) + 10) : null
-    const after = rows[index]?.position ?? null
-    const position =
-      before === null && after === null
-        ? 0
-        : before === null
-          ? after! - 10
-          : after === null
-            ? before + 10
-            : (before + after) / 2
-
-    await c.env.DB.prepare('UPDATE cards SET list_id = ?, position = ?, updated_at = ? WHERE id = ?')
-      .bind(body.listId, position, Date.now(), id)
-      .run()
-
-    await reindex(c.env.DB, body.listId)
-    if (previous && previous.list_id !== body.listId) await reindex(c.env.DB, previous.list_id)
-  }
-
-  return c.json(await readBoard(c.env.DB, user.id))
-})
-
-app.delete('/api/cards/:id', async (c) => {
-  const user = c.get('user')
-  const id = c.req.param('id')
-  if (!(await ownsCard(c.env.DB, user.id, id))) return c.json({ error: 'not found' }, 404)
-  await c.env.DB.prepare('DELETE FROM cards WHERE id = ?').bind(id).run()
-  return c.json(await readBoard(c.env.DB, user.id))
-})
-
-/* ------------------------------------------------------------------ */
 /* Engine (MCP)                                                        */
 /* ------------------------------------------------------------------ */
 
@@ -405,6 +245,26 @@ app.get('/api/engine/tasks', async (c) => {
   try {
     const board = await readTaskBoard(c.env, c.get('session').access_token, c.req.query('refresh') === '1')
     return c.json(board)
+  } catch (error) {
+    return engineFailure(error)
+  }
+})
+
+/** Adding a task creates the entity on the engine — there is no local copy. */
+app.post('/api/engine/tasks', async (c) => {
+  const token = c.get('session').access_token
+  const body = await c.req.json<{ title?: string; dueAt?: string | null; notes?: string | null }>()
+  const title = (body.title ?? '').trim()
+  if (!title) return c.json({ error: 'title is required' }, 400)
+
+  try {
+    const task = await createTask(c.env, token, {
+      title: title.slice(0, 500),
+      dueAt: body.dueAt?.trim() || null,
+      notes: body.notes?.slice(0, 8000) || null,
+    })
+    c.executionCtx.waitUntil(invalidateForToken(c.env, token).catch(() => undefined))
+    return c.json({ task })
   } catch (error) {
     return engineFailure(error)
   }

@@ -16,6 +16,12 @@ interface Column {
   hint: string
   accent: string
   match: (task: EngineTask, today: string) => boolean
+  /**
+   * A due date that would land a new task in this column, or null for "no due
+   * date". Absent on Overdue and Done, where creating a task makes no sense —
+   * you cannot file something as already late or already finished.
+   */
+  defaultDue?: (today: string) => string | null
 }
 
 function addDays(iso: string, days: number): string {
@@ -44,6 +50,7 @@ const COLUMNS: Column[] = [
       const due = day(task.dueAt)
       return !task.doneAt && !!due && due >= today && due <= addDays(today, 7)
     },
+    defaultDue: (today) => addDays(today, 3),
   },
   {
     id: 'month',
@@ -54,6 +61,7 @@ const COLUMNS: Column[] = [
       const due = day(task.dueAt)
       return !task.doneAt && !!due && due > addDays(today, 7) && due <= addDays(today, 30)
     },
+    defaultDue: (today) => addDays(today, 21),
   },
   {
     id: 'later',
@@ -64,6 +72,7 @@ const COLUMNS: Column[] = [
       const due = day(task.dueAt)
       return !task.doneAt && (!due || due > addDays(today, 30))
     },
+    defaultDue: () => null,
   },
   {
     id: 'done',
@@ -91,6 +100,7 @@ interface Props {
   canWrite: boolean
   onRefresh: () => void
   onToggleDone: (task: EngineTask, done: boolean) => Promise<void>
+  onCreate: (input: { title: string; dueAt: string | null }) => Promise<void>
   onOpen: (task: EngineTask) => void
 }
 
@@ -101,6 +111,7 @@ export default function EngineBoard({
   canWrite,
   onRefresh,
   onToggleDone,
+  onCreate,
   onOpen,
 }: Props) {
   const [tagFilter, setTagFilter] = useState<string | null>(null)
@@ -225,12 +236,101 @@ export default function EngineBoard({
                     />
                   ))
                 )}
+
+                {/* A new task lands in whichever column its due date implies, so
+                    the composer only appears where that is unambiguous. */}
+                {canWrite && column.defaultDue ? (
+                  <Composer
+                    key={column.id}
+                    initialDue={column.defaultDue(today)}
+                    onCreate={onCreate}
+                  />
+                ) : null}
               </div>
             </section>
           )
         })}
       </div>
     </div>
+  )
+}
+
+/**
+ * Creating a task writes straight to the engine via `create-task-tool`, which
+ * mints the slug. Only title and due date are offered here — notes are markdown
+ * with wikilink semantics, which belongs in the engine's own editor.
+ */
+function Composer({
+  initialDue,
+  onCreate,
+}: {
+  initialDue: string | null
+  onCreate: (input: { title: string; dueAt: string | null }) => Promise<void>
+}) {
+  const [open, setOpen] = useState(false)
+  const [title, setTitle] = useState('')
+  const [due, setDue] = useState(initialDue ?? '')
+  const [busy, setBusy] = useState(false)
+
+  if (!open) {
+    return (
+      <button
+        onClick={() => setOpen(true)}
+        className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs text-slate-400 transition hover:bg-white/5 hover:text-slate-200"
+      >
+        + Add a task
+      </button>
+    )
+  }
+
+  return (
+    <form
+      className="rounded-lg bg-slate-950/60 p-2 ring-1 ring-inset ring-white/10"
+      onSubmit={async (event) => {
+        event.preventDefault()
+        const clean = title.trim()
+        if (!clean || busy) return
+        setBusy(true)
+        try {
+          await onCreate({ title: clean, dueAt: due || null })
+          setTitle('')
+          setOpen(false)
+          setDue(initialDue ?? '')
+        } finally {
+          setBusy(false)
+        }
+      }}
+    >
+      <textarea
+        autoFocus
+        rows={2}
+        value={title}
+        onChange={(event) => setTitle(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && !event.shiftKey) {
+            event.preventDefault()
+            event.currentTarget.form?.requestSubmit()
+          }
+          if (event.key === 'Escape') setOpen(false)
+        }}
+        placeholder="What needs doing?"
+        className="w-full resize-none rounded-md bg-transparent text-sm outline-none placeholder:text-slate-600"
+      />
+      <div className="mt-1.5 flex items-center gap-1.5">
+        <input
+          type="date"
+          value={due}
+          onChange={(event) => setDue(event.target.value)}
+          className="rounded-md bg-white/5 px-1.5 py-1 text-[11px] text-slate-300 outline-none ring-1 ring-inset ring-white/10 focus:ring-sky-400/50"
+        />
+        <Button type="submit" variant="primary" disabled={busy || !title.trim()}>
+          {busy ? <Spinner /> : 'Add'}
+        </Button>
+        <Button variant="ghost" onClick={() => setOpen(false)}>
+          Cancel
+        </Button>
+      </div>
+    </form>
   )
 }
 

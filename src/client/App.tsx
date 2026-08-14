@@ -1,19 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
-import {
-  ReauthRequired,
-  ScopeDenied,
-  api,
-  signIn,
-  type Board as BoardData,
-  type Card,
-  type EngineTask,
-  type Me,
-  type TaskBoard,
-} from './api'
-import { extractAbilities, hasAbility, looksLikeBriefAssembler, type McpTool } from './engine'
-import Board from './components/Board'
-import CardDialog from './components/CardDialog'
+import { ReauthRequired, ScopeDenied, api, signIn, type EngineTask, type Me, type TaskBoard } from './api'
+import { extractAbilities, hasAbility, type McpTool } from './engine'
 import EngineBoard from './components/EngineBoard'
 import EnginePanel from './components/EnginePanel'
 import TaskDialog from './components/TaskDialog'
@@ -21,7 +9,6 @@ import { Badge, Button, Spinner } from './components/ui'
 
 export default function App() {
   const [me, setMe] = useState<Me | null>(null)
-  const [board, setBoard] = useState<BoardData | null>(null)
   const [abilities, setAbilities] = useState<string[]>([])
   const [abilitiesError, setAbilitiesError] = useState<string | null>(null)
   const [tools, setTools] = useState<McpTool[]>([])
@@ -32,8 +19,6 @@ export default function App() {
   const [taskLoading, setTaskLoading] = useState(false)
   const [openTaskSlug, setOpenTaskSlug] = useState<string | null>(null)
   const [savingTask, setSavingTask] = useState(false)
-  const [view, setView] = useState<'engine' | 'local'>('engine')
-  const [openCardId, setOpenCardId] = useState<string | null>(null)
   const [calledTools, setCalledTools] = useState<string[]>([])
   const [reauth, setReauth] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -111,10 +96,9 @@ export default function App() {
 
   useEffect(() => {
     if (!me?.authenticated) return
-    void guard(() => api.board()).then((data) => data && setBoard(data)).catch(() => undefined)
     void loadEngine()
     void loadTasks()
-  }, [me?.authenticated, guard, loadEngine, loadTasks])
+  }, [me?.authenticated, loadEngine, loadTasks])
 
   /** Completing a task needs events:emit; probe-tool says whether we have it. */
   const canWriteTasks = useMemo(
@@ -148,38 +132,41 @@ export default function App() {
     [guard],
   )
 
+  /** Adding a task writes it to the engine, then folds it into the board. */
+  const createTask = useCallback(
+    async (input: { title: string; dueAt: string | null }) => {
+      try {
+        const result = await guard(() => api.createTask(input))
+        if (result?.task) {
+          const created = result.task
+          setTaskBoard((current) =>
+            current
+              ? { ...current, tasks: [...current.tasks, created], totalCount: current.totalCount + 1 }
+              : current,
+          )
+        } else {
+          // The engine accepted it but did not hand back a slug we could re-read.
+          await loadTasks(true)
+        }
+      } catch (failure) {
+        setError(
+          failure instanceof ScopeDenied
+            ? `The engine would not create that task: ${failure.message}`
+            : (failure as Error).message,
+        )
+      }
+    },
+    [guard, loadTasks],
+  )
+
   const openTask = useMemo(
     () => taskBoard?.tasks.find((task) => task.slug === openTaskSlug) ?? null,
     [taskBoard, openTaskSlug],
   )
 
-  const mutate = useCallback(
-    (work: () => Promise<BoardData>) =>
-      guard(work)
-        .then((data) => {
-          if (data) setBoard(data)
-        })
-        .catch(() => undefined),
-    [guard],
-  )
-
   const noteToolCall = useCallback((name: string) => {
     setCalledTools((current) => (current.includes(name) ? current : [...current, name]))
   }, [])
-
-  const briefTool = useMemo(() => {
-    if (!hasAbility(abilities, 'briefs:assemble')) return null
-    return tools.find(looksLikeBriefAssembler) ?? null
-  }, [tools, abilities])
-
-  const openCard: { card: Card; listTitle: string } | null = useMemo(() => {
-    if (!board || !openCardId) return null
-    for (const list of board.lists) {
-      const card = list.cards.find((item) => item.id === openCardId)
-      if (card) return { card, listTitle: list.title }
-    }
-    return null
-  }, [board, openCardId])
 
   if (me === null) {
     return (
@@ -204,25 +191,6 @@ export default function App() {
             <h1 className="text-sm leading-tight font-semibold">Task Board</h1>
             <p className="text-[11px] leading-tight text-slate-500">on A Context Engine</p>
           </div>
-        </div>
-
-        <div className="ml-4 flex gap-1 rounded-lg bg-white/5 p-1 text-xs">
-          {(
-            [
-              ['engine', 'Engine tasks'],
-              ['local', 'My board'],
-            ] as const
-          ).map(([value, label]) => (
-            <button
-              key={value}
-              onClick={() => setView(value)}
-              className={`rounded-md px-3 py-1.5 transition ${
-                view === value ? 'bg-slate-800 text-slate-100 shadow-sm' : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
         </div>
 
         <div className="ml-auto flex items-center gap-3">
@@ -259,32 +227,16 @@ export default function App() {
       <main className="flex min-h-0 flex-1 flex-col lg:flex-row">
         {/* min-w-0 so the horizontally scrolling board cannot push the panel off-screen */}
         <div className="min-h-0 min-w-0 flex-1">
-          {view === 'engine' ? (
-            <EngineBoard
-              board={taskBoard}
-              loading={taskLoading}
-              error={taskError}
-              canWrite={canWriteTasks}
-              onRefresh={() => void loadTasks(true)}
-              onToggleDone={toggleTaskDone}
-              onOpen={(task) => setOpenTaskSlug(task.slug)}
-            />
-          ) : board ? (
-            <Board
-              board={board}
-              briefedCardIds={new Set()}
-              onAddList={(title) => mutate(() => api.addList(title))}
-              onRenameList={(id, title) => mutate(() => api.renameList(id, title))}
-              onDeleteList={(id) => mutate(() => api.deleteList(id))}
-              onAddCard={(listId, title) => mutate(() => api.addCard({ listId, title }))}
-              onMoveCard={(cardId, listId, index) => mutate(() => api.updateCard(cardId, { listId, index }))}
-              onOpenCard={(card) => setOpenCardId(card.id)}
-            />
-          ) : (
-            <div className="flex h-full items-center justify-center text-slate-500">
-              <Spinner className="size-6" />
-            </div>
-          )}
+          <EngineBoard
+            board={taskBoard}
+            loading={taskLoading}
+            error={taskError}
+            canWrite={canWriteTasks}
+            onRefresh={() => void loadTasks(true)}
+            onToggleDone={toggleTaskDone}
+            onCreate={createTask}
+            onOpen={(task) => setOpenTaskSlug(task.slug)}
+          />
         </div>
 
         <EnginePanel
@@ -295,10 +247,8 @@ export default function App() {
           loading={engineLoading}
           onRefresh={() => void loadEngine(true)}
           onToolCalled={noteToolCall}
-          onAddCard={async (title, description, engineRef) => {
-            const listId = board?.lists[0]?.id
-            if (!listId) return
-            await mutate(() => api.addCard({ listId, title, description, engineRef }))
+          onAddCard={async (title) => {
+            await createTask({ title, dueAt: null })
           }}
         />
       </main>
@@ -313,23 +263,6 @@ export default function App() {
         />
       )}
 
-      {openCard && (
-        <CardDialog
-          card={openCard.card}
-          listTitle={openCard.listTitle}
-          briefTool={briefTool}
-          onClose={() => setOpenCardId(null)}
-          onToolCalled={noteToolCall}
-          onSave={async (patch) => {
-            await mutate(() => api.updateCard(openCard.card.id, patch))
-            setOpenCardId(null)
-          }}
-          onDelete={async () => {
-            await mutate(() => api.deleteCard(openCard.card.id))
-            setOpenCardId(null)
-          }}
-        />
-      )}
     </div>
   )
 }

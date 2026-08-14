@@ -131,15 +131,6 @@ export function isReadShaped(tool: McpTool): boolean {
   return /\b(list|get|read|search|find|show|fetch|query|summar|recent|stats|status|probe|describe)\b/i.test(label)
 }
 
-export function looksLikeBriefAssembler(tool: McpTool): boolean {
-  const label = `${tool.name} ${tool.description ?? ''}`.toLowerCase()
-  return /brief/.test(label) && /assembl|compos|build|generate|create|prepare/.test(label)
-}
-
-export function looksLikeSearch(tool: McpTool): boolean {
-  return /search|query|find|lookup/i.test(tool.name)
-}
-
 /** Group tools by the resource part of their name (`tasks-list` → `tasks`). */
 export function toolGroup(tool: McpTool): string {
   const head = tool.name.split(/[-_.:/]/)[0] ?? tool.name

@@ -188,6 +188,35 @@ export async function readTaskBoard(env: Env, token: string, refresh = false): P
  * emit events, so they need the `events:emit` ability — a token without it gets
  * a scope denial, which the caller degrades rather than treating as a crash.
  */
+export interface NewTask {
+  title: string
+  dueAt?: string | null
+  notes?: string | null
+}
+
+/**
+ * The engine is the database, so adding a task creates an entity there rather
+ * than a local row. `create-task-tool` takes title plus optional due_at/notes
+ * and mints the slug itself; it emits an event, so it needs `events:emit`.
+ */
+export async function createTask(env: Env, token: string, input: NewTask): Promise<EngineTask | null> {
+  const args: Record<string, unknown> = { title: input.title }
+  if (input.dueAt) args.due_at = input.dueAt
+  if (input.notes) args.notes = input.notes
+
+  const created = parseResult((await callTool(env, token, 'create-task-tool', args, { ttlMs: 0 })).result)
+
+  // The create response shape is not guaranteed to be a full entity; re-read by
+  // whatever slug it reports so the board gets the same shape as every other card.
+  const slug =
+    (created as { slug?: string; entity?: { slug?: string } } | null)?.slug ??
+    (created as { entity?: { slug?: string } } | null)?.entity?.slug
+  if (!slug) return null
+
+  const fresh = await callTool(env, token, 'entity-tool', { type: TASK_TYPE, slug }, { ttlMs: 0 })
+  return normalise(parseResult(fresh.result))
+}
+
 export async function setTaskDone(
   env: Env,
   token: string,
