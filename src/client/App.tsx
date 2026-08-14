@@ -147,22 +147,12 @@ export default function App() {
         </div>
 
         <div className="ml-auto flex items-center gap-3">
-          {capabilities && capabilities.abilities.length > 0 && (
-            <div
-              className="hidden flex-wrap items-center gap-1 lg:flex"
-              title="Abilities this token holds, as reported by probe-tool"
-            >
-              {capabilities.abilities.map((ability) => (
-                <Badge key={ability} tone={ability.endsWith(':read') ? 'sky' : 'violet'}>
-                  {ability}
-                </Badge>
-              ))}
-            </div>
-          )}
-          <div className="hidden text-right sm:block">
-            <p className="text-xs leading-tight text-slate-200">{me.user?.name ?? me.user?.email ?? 'Signed in'}</p>
-            <p className="font-mono text-[10px] leading-tight text-slate-500">{me.user?.sub}</p>
-          </div>
+          {/* Name only. `sub` is the engine's internal id — on this engine a bare
+              number — and the ability list belongs in the read-only notice, which
+              appears only when it changes what you can do. */}
+          <span className="hidden text-xs text-slate-300 sm:inline">
+            {me.user?.name ?? me.user?.email ?? 'Signed in'}
+          </span>
           <Button
             variant="subtle"
             onClick={async () => {
