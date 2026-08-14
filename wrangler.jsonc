@@ -1,9 +1,11 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "task-board",
+  // Must match the Worker service that holds the OIDC_CLIENT_SECRET secret.
+  "name": "context-engine-task-board-demo",
   "main": "src/worker/index.ts",
   "compatibility_date": "2026-08-01",
   "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
 
   "assets": {
     "directory": "./dist/client",
@@ -31,7 +33,7 @@
     // Exact origin this app is served from. The redirect URI registered with the
     // engine is `${APP_BASE_URL}/auth/callback`. Leave unset in dev and the
     // Worker derives it from the incoming request origin.
-    "APP_BASE_URL": "https://task-board.relotecom.workers.dev"
+    "APP_BASE_URL": "https://context-engine-task-board-demo.relotecom.workers.dev"
   },
 
   "observability": { "enabled": true }

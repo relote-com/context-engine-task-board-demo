@@ -20,7 +20,7 @@ The callback path is **`/auth/callback`**. The full URI is `APP_BASE_URL` + that
 
 | Environment | Redirect URI |
 | --- | --- |
-| Production | `https://task-board.relotecom.workers.dev/auth/callback` |
+| Production | `https://context-engine-task-board-demo.relotecom.workers.dev/auth/callback` |
 | Local dev | `http://localhost:8787/auth/callback` |
 
 Register the production one exactly — no trailing slash, no wildcard.
@@ -59,28 +59,29 @@ per person.
 
 ## Deploy
 
-The D1 database (`task-board`, `92df5dd6-471b-4a5c-8c00-e94b4308f32e`) already exists on
-the Relote account and the schema in `migrations/0001_init.sql` is already applied —
-`wrangler.jsonc` points at it and `d1_migrations` records `0001_init.sql`, so a later
-`npm run db:migrate` is a no-op rather than a re-run.
+Already provisioned on the Relote account:
 
-Two things remain: set the secret, and ship the Worker.
+- D1 database `task-board` (`92df5dd6-471b-4a5c-8c00-e94b4308f32e`) with
+  `migrations/0001_init.sql` applied and recorded in `d1_migrations`, so
+  `npm run db:migrate` is a no-op rather than a re-run.
+- Worker service `context-engine-task-board-demo` holding the `OIDC_CLIENT_SECRET`
+  secret. The `name` in `wrangler.jsonc` matches it deliberately — deploying under any
+  other name creates a second Worker that does not have the secret.
 
-### From the CLI
+So the deploy is one command:
 
 ```bash
-npx wrangler secret put OIDC_CLIENT_SECRET
 npm run deploy                              # vite build && wrangler deploy
 ```
 
+That attaches the D1 and assets bindings, the `vars`, and enables the workers.dev
+subdomain (`workers_dev: true`), which is off until the first deploy.
+
 ### From the dashboard (Workers Builds)
 
-1. **Workers & Pages → Create → Import a repository** and pick
-   `relote-com/context-engine-task-board-demo`, branch `claude/task-board-context-engine-lsgao8`.
-2. Build command `npm run build`, deploy command `npx wrangler deploy`.
-   The bindings come from `wrangler.jsonc`; nothing to configure by hand.
-3. **Settings → Variables and Secrets → Add → Secret**: `OIDC_CLIENT_SECRET`.
-   Sign-in returns a configuration error on the sign-in screen until this is set.
+Build command `npm run build`, deploy command `npx wrangler deploy`. Bindings come from
+`wrangler.jsonc`; nothing to configure by hand. Keep the service name as
+`context-engine-task-board-demo` so the existing secret applies.
 
 ### Starting from scratch elsewhere
 
