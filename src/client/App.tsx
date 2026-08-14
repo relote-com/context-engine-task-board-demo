@@ -1,25 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { ReauthRequired, ScopeDenied, api, signIn, type EngineTask, type Me, type TaskBoard } from './api'
-import { extractAbilities, hasAbility, type McpTool } from './engine'
 import EngineBoard from './components/EngineBoard'
-import EnginePanel from './components/EnginePanel'
 import TaskDialog from './components/TaskDialog'
 import { Badge, Button, Spinner } from './components/ui'
 
 export default function App() {
   const [me, setMe] = useState<Me | null>(null)
-  const [abilities, setAbilities] = useState<string[]>([])
-  const [abilitiesError, setAbilitiesError] = useState<string | null>(null)
-  const [tools, setTools] = useState<McpTool[]>([])
-  const [toolsError, setToolsError] = useState<string | null>(null)
-  const [engineLoading, setEngineLoading] = useState(false)
   const [taskBoard, setTaskBoard] = useState<TaskBoard | null>(null)
   const [taskError, setTaskError] = useState<string | null>(null)
   const [taskLoading, setTaskLoading] = useState(false)
   const [openTaskSlug, setOpenTaskSlug] = useState<string | null>(null)
   const [savingTask, setSavingTask] = useState(false)
-  const [calledTools, setCalledTools] = useState<string[]>([])
   const [reauth, setReauth] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -46,36 +38,6 @@ export default function App() {
       .catch(() => setMe({ authenticated: false, requestedScopes: '' }))
   }, [])
 
-  const loadEngine = useCallback(
-    async (refresh = false) => {
-      setEngineLoading(true)
-      // probe-tool first: it reports the abilities this token really holds,
-      // and the UI is built from that rather than from the requested scopes.
-      await guard(async () => {
-        try {
-          const { result } = await api.abilities(refresh)
-          setAbilities(extractAbilities(result))
-          setAbilitiesError(null)
-        } catch (failure) {
-          if (failure instanceof ReauthRequired) throw failure
-          setAbilitiesError((failure as Error).message)
-        }
-
-        try {
-          const { result } = await api.tools(refresh)
-          setTools(result.tools ?? [])
-          setToolsError(null)
-        } catch (failure) {
-          if (failure instanceof ReauthRequired) throw failure
-          setToolsError((failure as Error).message)
-        }
-        return null
-      }).catch(() => undefined)
-      setEngineLoading(false)
-    },
-    [guard],
-  )
-
   const loadTasks = useCallback(
     async (refresh = false) => {
       setTaskLoading(true)
@@ -96,15 +58,10 @@ export default function App() {
 
   useEffect(() => {
     if (!me?.authenticated) return
-    void loadEngine()
     void loadTasks()
-  }, [me?.authenticated, loadEngine, loadTasks])
+  }, [me?.authenticated, loadTasks])
 
-  /** Completing a task needs events:emit; probe-tool says whether we have it. */
-  const canWriteTasks = useMemo(
-    () => abilities.length > 0 && hasAbility(abilities, 'events:emit'),
-    [abilities],
-  )
+  const capabilities = taskBoard?.capabilities ?? null
 
   const toggleTaskDone = useCallback(
     async (task: EngineTask, done: boolean) => {
@@ -164,10 +121,6 @@ export default function App() {
     [taskBoard, openTaskSlug],
   )
 
-  const noteToolCall = useCallback((name: string) => {
-    setCalledTools((current) => (current.includes(name) ? current : [...current, name]))
-  }, [])
-
   if (me === null) {
     return (
       <div className="flex h-full items-center justify-center text-slate-400">
@@ -194,10 +147,17 @@ export default function App() {
         </div>
 
         <div className="ml-auto flex items-center gap-3">
-          {calledTools.length > 0 && (
-            <span className="hidden text-[11px] text-slate-500 lg:inline" title={calledTools.join(', ')}>
-              {calledTools.length} engine {calledTools.length === 1 ? 'tool' : 'tools'} used
-            </span>
+          {capabilities && capabilities.abilities.length > 0 && (
+            <div
+              className="hidden flex-wrap items-center gap-1 lg:flex"
+              title="Abilities this token holds, as reported by probe-tool"
+            >
+              {capabilities.abilities.map((ability) => (
+                <Badge key={ability} tone={ability.endsWith(':read') ? 'sky' : 'violet'}>
+                  {ability}
+                </Badge>
+              ))}
+            </div>
           )}
           <div className="hidden text-right sm:block">
             <p className="text-xs leading-tight text-slate-200">{me.user?.name ?? me.user?.email ?? 'Signed in'}</p>
@@ -224,45 +184,63 @@ export default function App() {
         </div>
       )}
 
-      <main className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        {/* min-w-0 so the horizontally scrolling board cannot push the panel off-screen */}
-        <div className="min-h-0 min-w-0 flex-1">
-          <EngineBoard
-            board={taskBoard}
-            loading={taskLoading}
-            error={taskError}
-            canWrite={canWriteTasks}
-            onRefresh={() => void loadTasks(true)}
-            onToggleDone={toggleTaskDone}
-            onCreate={createTask}
-            onOpen={(task) => setOpenTaskSlug(task.slug)}
-          />
-        </div>
+      {capabilities && !capabilities.canCreate && !capabilities.canComplete && (
+        <ReadOnlyNotice missingTools={capabilities.missingTools} />
+      )}
 
-        <EnginePanel
-          abilities={abilities}
-          abilitiesError={abilitiesError}
-          tools={tools}
-          toolsError={toolsError}
-          loading={engineLoading}
-          onRefresh={() => void loadEngine(true)}
-          onToolCalled={noteToolCall}
-          onAddCard={async (title) => {
-            await createTask({ title, dueAt: null })
-          }}
+      <main className="min-h-0 flex-1">
+        <EngineBoard
+          board={taskBoard}
+          loading={taskLoading}
+          error={taskError}
+          onRefresh={() => void loadTasks(true)}
+          onToggleDone={toggleTaskDone}
+          onCreate={createTask}
+          onOpen={(task) => setOpenTaskSlug(task.slug)}
         />
       </main>
 
       {openTask && (
         <TaskDialog
           task={openTask}
-          canWrite={canWriteTasks}
+          canWrite={capabilities?.canComplete ?? false}
           busy={savingTask}
           onClose={() => setOpenTaskSlug(null)}
           onToggleDone={(done) => void toggleTaskDone(openTask, done)}
         />
       )}
 
+    </div>
+  )
+}
+
+/**
+ * The write controls hide themselves when the token cannot back them. That is
+ * correct but silent, and a board with no buttons reads as broken — so say
+ * which of the two reasons it is, and offer the fix for the common one.
+ */
+function ReadOnlyNotice({ missingTools }: { missingTools: string[] }) {
+  const engineLacksTools = missingTools.length > 0
+
+  return (
+    <div className="flex flex-wrap items-center gap-3 border-b border-amber-400/20 bg-amber-500/10 px-4 py-2 text-xs text-amber-100 sm:px-6">
+      <span className="flex-1">
+        <strong className="font-medium">Read-only.</strong>{' '}
+        {engineLacksTools ? (
+          <>This engine does not expose {missingTools.join(', ')}, so tasks can be read but not changed.</>
+        ) : (
+          <>
+            This sign-in did not grant <code className="font-mono">events:emit</code>, which adding and
+            completing tasks needs. If you approved this app before it asked for that, sign in again to
+            approve the updated list.
+          </>
+        )}
+      </span>
+      {!engineLacksTools && (
+        <Button variant="subtle" onClick={signIn}>
+          Sign in again
+        </Button>
+      )}
     </div>
   )
 }

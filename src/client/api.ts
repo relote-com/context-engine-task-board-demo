@@ -1,5 +1,3 @@
-import type { McpTool, McpToolResult } from './engine'
-
 export interface Me {
   authenticated: boolean
   user?: { id: number; sub: string; name: string | null; email: string | null }
@@ -59,11 +57,19 @@ export interface EngineTask {
   links: Array<{ type: string; slug: string; relation: string | null }>
 }
 
+export interface BoardCapabilities {
+  abilities: string[]
+  canCreate: boolean
+  canComplete: boolean
+  missingTools: string[]
+}
+
 export interface TaskBoard {
   tasks: EngineTask[]
   totalCount: number
   truncated: boolean
   cached: boolean
+  capabilities: BoardCapabilities
 }
 
 export const api = {
@@ -83,15 +89,6 @@ export const api = {
       body: JSON.stringify({ done }),
     }),
 
-  abilities: (refresh = false) =>
-    request<{ result: McpToolResult; cached: boolean }>(`/api/engine/abilities${refresh ? '?refresh=1' : ''}`),
-  tools: (refresh = false) =>
-    request<{ result: { tools?: McpTool[] }; cached: boolean }>(`/api/engine/tools${refresh ? '?refresh=1' : ''}`),
-  call: (name: string, args: Record<string, unknown> = {}, options: { refresh?: boolean; ttlMs?: number } = {}) =>
-    request<{ result: McpToolResult; cached: boolean }>('/api/engine/call', {
-      method: 'POST',
-      body: JSON.stringify({ name, arguments: args, ...options }),
-    }),
 }
 
 export function signIn(): void {

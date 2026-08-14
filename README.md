@@ -141,13 +141,19 @@ npm run build && npx wrangler dev           # http://localhost:8787
 ### Engine reads (`src/worker/mcp.ts`)
 
 1. **`probe-tool` first.** It reports the abilities this specific token holds — the
-   engine bounds every token by the signed-in person's role, so an admin and a viewer
-   signing into this same app get different lists. The UI is built from that list, not
-   from the scopes that were requested.
-2. **`tools/list`** for discovery. Tool names are never hard-coded; panels are matched
-   against the returned names and descriptions. `/api/engine/call` refuses any tool the
-   engine did not advertise for that token.
-3. **`tools/call`** for each panel the token can feed.
+   engine bounds every token by the signed-in person's role, so two people signing into
+   this same app get different lists. The board is built from that list, not from the
+   scopes that were requested.
+2. **`tools/list`** for discovery. A write control appears only when the ability *and*
+   the tool backing it both exist: an ability without the tool (a different engine
+   version) is as much a no as a tool without the ability. Both checks resolve
+   server-side in `readCapabilities` and arrive with the board as `capabilities`.
+3. **`tools/call`** for the reads and writes the token can actually back.
+
+When neither write is available the page says which of the two reasons it is — the
+engine lacks the tools, or this sign-in predates the app asking for `events:emit` — and
+offers a re-authorize button for the second. A board whose buttons quietly vanish reads
+as broken, so it explains itself instead.
 
 Both normal failures are handled explicitly:
 

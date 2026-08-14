@@ -13,7 +13,8 @@
  *      is also why engine cards are not drag-reorderable: there is nothing on
  *      the entity that a drag between date columns could write to.
  */
-import { McpError, TTL, callTool } from './mcp'
+import { McpError, TTL, callTool, listTools, probe } from './mcp'
+import { extractAbilities, hasAbility } from './abilities'
 
 /** Entity type slug on this engine. Singular — `tasks` is the search surface. */
 export const TASK_TYPE = 'task'
@@ -40,12 +41,66 @@ export interface EngineTask {
   links: Array<{ type: string; slug: string; relation: string | null }>
 }
 
+/**
+ * What this token can actually do, established rather than assumed: the
+ * abilities come from `probe-tool` and the tool names from `tools/list`. Both
+ * have to line up before a control is offered — an ability without the tool
+ * (a different engine version) is as much a no as a tool without the ability.
+ */
+export interface BoardCapabilities {
+  abilities: string[]
+  canCreate: boolean
+  canComplete: boolean
+  /** Tools the board wanted but this engine/token does not advertise. */
+  missingTools: string[]
+}
+
 export interface TaskBoard {
   tasks: EngineTask[]
   totalCount: number
   /** True when the engine holds more tasks than we hydrated this pass. */
   truncated: boolean
   cached: boolean
+  capabilities: BoardCapabilities
+}
+
+const WRITE_TOOLS = {
+  create: 'create-task-tool',
+  complete: 'complete-task-tool',
+  uncomplete: 'uncomplete-task-tool',
+} as const
+
+export async function readCapabilities(env: Env, token: string, refresh = false): Promise<BoardCapabilities> {
+  let abilities: string[] = []
+  try {
+    abilities = extractAbilities((await probe(env, token, { refresh })).result)
+  } catch (error) {
+    if (error instanceof McpError && error.kind === 'unauthorized') throw error
+    console.warn('probe-tool unavailable:', (error as Error).message)
+  }
+
+  let advertised = new Set<string>()
+  try {
+    const listed = (await listTools(env, token, { refresh })).result as { tools?: Array<{ name?: string }> } | null
+    advertised = new Set((listed?.tools ?? []).map((tool) => tool.name).filter((n): n is string => !!n))
+  } catch (error) {
+    if (error instanceof McpError && error.kind === 'unauthorized') throw error
+    console.warn('tools/list unavailable:', (error as Error).message)
+  }
+
+  // No tool list means we cannot disprove a tool's existence; fall back to the
+  // ability check alone rather than hiding controls that would have worked.
+  const has = (name: string) => advertised.size === 0 || advertised.has(name)
+  const canEmit = hasAbility(abilities, 'events:emit')
+
+  const missingTools = Object.values(WRITE_TOOLS).filter((name) => !has(name))
+
+  return {
+    abilities,
+    canCreate: canEmit && has(WRITE_TOOLS.create),
+    canComplete: canEmit && has(WRITE_TOOLS.complete) && has(WRITE_TOOLS.uncomplete),
+    missingTools,
+  }
 }
 
 /** Tool results arrive as a text block holding JSON. */
@@ -139,7 +194,11 @@ async function listSlugs(env: Env, token: string, refresh: boolean) {
 }
 
 export async function readTaskBoard(env: Env, token: string, refresh = false): Promise<TaskBoard> {
-  const { slugs, totalCount, cached: listCached } = await listSlugs(env, token, refresh)
+  const [capabilities, listing] = await Promise.all([
+    readCapabilities(env, token, refresh),
+    listSlugs(env, token, refresh),
+  ])
+  const { slugs, totalCount, cached: listCached } = listing
 
   const hydrate = slugs.slice(0, MAX_HYDRATED)
   const tasks: EngineTask[] = []
@@ -179,7 +238,7 @@ export async function readTaskBoard(env: Env, token: string, refresh = false): P
     return a.title.localeCompare(b.title)
   })
 
-  return { tasks, totalCount, truncated: slugs.length > hydrate.length, cached }
+  return { tasks, totalCount, truncated: slugs.length > hydrate.length, cached, capabilities }
 }
 
 /**

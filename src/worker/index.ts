@@ -9,7 +9,7 @@ import {
   refresh as refreshTokens,
   startAuth,
 } from './oidc'
-import { McpError, TTL, callTool, invalidateForToken, listTools, probe, sweepCache } from './mcp'
+import { McpError, invalidateForToken, sweepCache } from './mcp'
 import { createTask, readTaskBoard, setTaskDone } from './tasks'
 import {
   createSession,
@@ -220,26 +220,6 @@ function engineFailure(error: unknown): Response {
   return Response.json({ error: 'engine_error', message }, { status: 502 })
 }
 
-app.get('/api/engine/abilities', async (c) => {
-  const refresh = c.req.query('refresh') === '1'
-  try {
-    const { result, cached } = await probe(c.env, c.get('session').access_token, { refresh })
-    return c.json({ result, cached })
-  } catch (error) {
-    return engineFailure(error)
-  }
-})
-
-app.get('/api/engine/tools', async (c) => {
-  const refresh = c.req.query('refresh') === '1'
-  try {
-    const { result, cached } = await listTools(c.env, c.get('session').access_token, { refresh })
-    return c.json({ result, cached })
-  } catch (error) {
-    return engineFailure(error)
-  }
-})
-
 /** The engine's own task entities, shaped into a board. */
 app.get('/api/engine/tasks', async (c) => {
   try {
@@ -286,36 +266,6 @@ app.post('/api/engine/tasks/:slug/done', async (c) => {
     // The board it came from is now stale.
     c.executionCtx.waitUntil(invalidateForToken(c.env, token).catch(() => undefined))
     return c.json({ task })
-  } catch (error) {
-    return engineFailure(error)
-  }
-})
-
-app.post('/api/engine/call', async (c) => {
-  const token = c.get('session').access_token
-  const body = await c.req.json<{
-    name?: string
-    arguments?: Record<string, unknown>
-    refresh?: boolean
-    ttlMs?: number
-  }>()
-  const name = (body.name ?? '').trim()
-  if (!name) return c.json({ error: 'name is required' }, 400)
-
-  try {
-    // Only tools the engine itself advertised for this token may be invoked,
-    // so a crafted request cannot reach beyond what discovery exposed.
-    const { result: listed } = await listTools(c.env, token)
-    const tools = (listed as { tools?: Array<{ name?: string }> } | null)?.tools ?? []
-    if (tools.length && !tools.some((tool) => tool.name === name)) {
-      return c.json({ error: 'not_found', message: `${name} is not available to this token.` }, 404)
-    }
-
-    const { result, cached } = await callTool(c.env, token, name, body.arguments ?? {}, {
-      refresh: body.refresh === true,
-      ttlMs: typeof body.ttlMs === 'number' ? body.ttlMs : TTL.call,
-    })
-    return c.json({ result, cached })
   } catch (error) {
     return engineFailure(error)
   }

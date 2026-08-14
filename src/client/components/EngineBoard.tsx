@@ -96,8 +96,6 @@ interface Props {
   board: TaskBoard | null
   loading: boolean
   error: string | null
-  /** From probe-tool: the board writes back only when the token can emit events. */
-  canWrite: boolean
   onRefresh: () => void
   onToggleDone: (task: EngineTask, done: boolean) => Promise<void>
   onCreate: (input: { title: string; dueAt: string | null }) => Promise<void>
@@ -108,7 +106,6 @@ export default function EngineBoard({
   board,
   loading,
   error,
-  canWrite,
   onRefresh,
   onToggleDone,
   onCreate,
@@ -116,6 +113,11 @@ export default function EngineBoard({
 }: Props) {
   const [tagFilter, setTagFilter] = useState<string | null>(null)
   const today = useMemo(() => new Date().toISOString().slice(0, 10), [])
+
+  // Both come from probe-tool + tools/list, resolved server-side: a control is
+  // offered only when the ability and the tool backing it both exist.
+  const canCreate = board?.capabilities?.canCreate ?? false
+  const canComplete = board?.capabilities?.canComplete ?? false
 
   const tags = useMemo(() => {
     const counts = new Map<string, number>()
@@ -162,14 +164,6 @@ export default function EngineBoard({
         {board.truncated && (
           <span className="rounded-md bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-200 ring-1 ring-inset ring-amber-400/20">
             showing the first {board.tasks.length}
-          </span>
-        )}
-        {!canWrite && (
-          <span
-            className="rounded-md bg-white/5 px-2 py-0.5 text-[11px] text-slate-400 ring-1 ring-inset ring-white/10"
-            title="This token has no events:emit ability, so completing a task is not permitted."
-          >
-            read-only
           </span>
         )}
         <Button variant="ghost" onClick={onRefresh} title="Re-read tasks from the engine">
@@ -230,7 +224,7 @@ export default function EngineBoard({
                       key={task.slug}
                       task={task}
                       today={today}
-                      canWrite={canWrite}
+                      canWrite={canComplete}
                       onToggleDone={onToggleDone}
                       onOpen={onOpen}
                     />
@@ -239,7 +233,7 @@ export default function EngineBoard({
 
                 {/* A new task lands in whichever column its due date implies, so
                     the composer only appears where that is unambiguous. */}
-                {canWrite && column.defaultDue ? (
+                {canCreate && column.defaultDue ? (
                   <Composer
                     key={column.id}
                     initialDue={column.defaultDue(today)}
