@@ -1,0 +1,30 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  @apply bg-slate-950 text-slate-100 antialiased;
+  background-image: radial-gradient(60rem 40rem at 15% -10%, rgb(30 58 138 / 0.35), transparent 60%),
+    radial-gradient(50rem 35rem at 95% 0%, rgb(76 29 149 / 0.3), transparent 55%);
+  background-attachment: fixed;
+}
+
+/* Board scroller */
+.scroll-thin::-webkit-scrollbar {
+  height: 10px;
+  width: 10px;
+}
+.scroll-thin::-webkit-scrollbar-thumb {
+  @apply rounded-full bg-slate-700/70;
+}
+.scroll-thin::-webkit-scrollbar-track {
+  background: transparent;
+}
