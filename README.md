@@ -1,218 +1,189 @@
-# Task Board
+<h1 align="center">Task Board</h1>
 
-A Trello-shaped task board that signs people in with **A Context Engine** and then
-reads the engine's data **as them**, using the same token for both halves.
+<p align="center">
+  A Trello-style board for the tasks already living in your Context Engine.
+</p>
 
-- **Part 1 — identity:** OpenID Connect authorization code flow with PKCE (S256),
-  driven entirely by the engine's discovery document via
-  [`openid-client`](https://github.com/panva/openid-client) v6.
-- **Part 2 — data:** the engine's MCP server over HTTP (JSON-RPC 2.0), authenticated
-  with the access token from part 1. Abilities are probed, tools are discovered, and
-  the UI is built from what the token actually holds.
+![The board, with tasks grouped by when they are due](docs/board.png)
 
-**The engine is the database.** Tasks are `task` entities living in the engine — read
-through `list-tool` / `entity-tool`, created with `create-task-tool`, completed with
-`complete-task-tool`. There is no local copy of a task. D1 holds only what the engine
-cannot hold for us: this app's login sessions, the local user records keyed on the OIDC
-`sub`, in-flight PKCE material, and the read cache.
+Your engine already knows what needs doing — the commitment made in a meeting, the
+follow-up that slipped, the thing someone promised a customer. It just doesn't look
+like a board.
 
-Stack: Cloudflare Workers · Hono · D1 · React 19 · Vite · Tailwind v4.
+This makes it one. Sign in with your engine account and your tasks show up as cards.
+Tick one and it's completed in the engine. There is no second database and nothing to
+sync: your engine stays the system of record, and this is a window onto it.
 
 ---
 
-## Redirect URI
+## What you get
 
-The callback path is **`/auth/callback`**. The full URI is `APP_BASE_URL` + that path:
+**Your tasks, grouped by when they matter.** Overdue, This week, Next 30 days, Later,
+Done. Nobody has to maintain the columns — they follow the due dates already on your
+tasks.
 
-| Environment | Redirect URI |
-| --- | --- |
-| Production | `https://context-engine-task-board-demo.relotecom.workers.dev/auth/callback` |
-| Local dev | `http://localhost:8787/auth/callback` |
+**Tick to complete.** The checkbox on a card completes the task in your engine, and
+unticking reopens it. What you see on the board is what your engine holds a moment
+later.
 
-Register the production one exactly — no trailing slash, no wildcard.
+**Add a task without leaving the board.** Type a title, pick a date, done — it becomes a
+real task in your engine, not a local note that lives only in this app.
 
-## Environment variables
+<img src="docs/add-task.png" alt="Adding a task from a column" width="330">
 
-Non-secret values live in `wrangler.jsonc` under `vars`; the secret is a Worker secret.
+**Everything the task already knows.** Open a card for its notes, its due date, and the
+people, meetings and notes it's linked to — plus a link straight into your engine's
+console for the full record.
 
-| Name | Where | Value |
-| --- | --- | --- |
-| `OIDC_ISSUER` | `vars` | `https://a-context-engine.on-relote.com` |
-| `OIDC_CLIENT_ID` | `vars` | `4212f91f726e1d8b7ba696b2a78a5826` |
-| `MCP_ENDPOINT` | `vars` | `https://a-context-engine.on-relote.com/mcp` |
-| `APP_BASE_URL` | `vars` | Exact origin the app is served from. Unset ⇒ derived from the request origin. |
-| `OIDC_CLIENT_SECRET` | **secret** | `npx wrangler secret put OIDC_CLIENT_SECRET` |
+<img src="docs/task-detail.png" alt="A task opened, showing its notes and linked entities" width="620">
 
-For local development copy `.dev.vars.example` to `.dev.vars` (git-ignored) and set
-`OIDC_CLIENT_SECRET` plus `APP_BASE_URL=http://localhost:8787`.
+**Filter by tag.** Whatever you tag tasks with — an initiative, an objective, a customer,
+`blocked` — becomes a one-click filter across the board. Tags that describe the *state*
+of the work, like `blocked` and `slipped`, are called out on the cards themselves.
 
-## Scopes requested
+**Your permissions, respected.** The board asks your engine what your account is
+actually allowed to do and shows only that. Someone with read access gets a clean
+read-only board rather than buttons that fail when they press them.
 
-```
-openid profile email *:read events:emit
-```
+---
 
-`openid profile email` identify the person. `*:read` grants reading across the engine —
-it covers the `entities:read` that reading `task` entities needs. `events:emit` is
-requested because completing or reopening a task emits an event, and `*:read` does not
-cover a write; a token without it gets a read-only board rather than a broken one.
+## Run it on your own engine
 
-`briefs:assemble` is **not** requested. This engine grants no such ability —
-`probe-tool` returns `events:emit`, `entities:read`, `*:read`, `subject:claim`,
-`files:write` — and `tools/list` exposes no brief-assembling tool, so asking for it
-would be asking for a permission that cannot exist. Also not requested: `files:write`
-(this app uploads nothing), `signals:write`, `subject:claim` (we never attribute events
-to someone else), and anything administrative (`users:manage`, `system:config`).
+You'll need a Cloudflare account and about ten minutes. It deploys as a single Worker —
+no servers to run, nothing to keep alive.
 
-To make the board read-only, drop `events:emit` from `SCOPES` in `src/worker/oidc.ts`;
-the complete/reopen control hides itself when the ability is absent.
-
-Because the app asks for data and not only identity, each person sees an approval
-screen the first time they sign in, listing exactly the above. That is expected, once
-per person — and changing the scope list means everyone approves again.
-
-## Deploy
-
-Already provisioned on the Relote account:
-
-- D1 database `task-board` (`92df5dd6-471b-4a5c-8c00-e94b4308f32e`) with
-  `migrations/0001_init.sql` applied and recorded in `d1_migrations`, so
-  `npm run db:migrate` is a no-op rather than a re-run.
-- Worker service `context-engine-task-board-demo` holding the `OIDC_CLIENT_SECRET`
-  secret. The `name` in `wrangler.jsonc` matches it deliberately — deploying under any
-  other name creates a second Worker that does not have the secret.
-
-So the deploy is one command:
+**1. Get the code**
 
 ```bash
-npm run deploy                              # vite build && wrangler deploy
-```
-
-That attaches the D1 and assets bindings, the `vars`, and enables the workers.dev
-subdomain (`workers_dev: true`), which is off until the first deploy.
-
-### From the dashboard (Workers Builds)
-
-Build command `npm run build`, deploy command `npx wrangler deploy`. Bindings come from
-`wrangler.jsonc`; nothing to configure by hand. Keep the service name as
-`context-engine-task-board-demo` so the existing secret applies.
-
-### Starting from scratch elsewhere
-
-```bash
+git clone https://github.com/relote-com/context-engine-task-board-demo.git
+cd context-engine-task-board-demo
 npm install
-npx wrangler d1 create task-board          # copy the id into wrangler.jsonc
-npm run db:migrate                          # --remote
+```
+
+**2. Register the app with your engine**
+
+Ask your engine admin for an OIDC client — a client id and a secret — and give them the
+redirect URI you'll use. It's your app's address with `/auth/callback` on the end:
+
+```
+https://<your-worker>.<your-subdomain>.workers.dev/auth/callback
+```
+
+It has to match exactly: no trailing slash, no wildcards.
+
+**3. Point it at your engine**
+
+In `wrangler.jsonc`, set the four values under `vars`:
+
+| | |
+| --- | --- |
+| `OIDC_ISSUER` | your engine's address |
+| `MCP_ENDPOINT` | the same address with `/mcp` on the end |
+| `OIDC_CLIENT_ID` | from step 2 |
+| `APP_BASE_URL` | where this app will live, no trailing slash |
+
+Then create the database and store the client secret:
+
+```bash
+npx wrangler d1 create task-board     # paste the id it prints into wrangler.jsonc
+npm run db:migrate
 npx wrangler secret put OIDC_CLIENT_SECRET
+```
+
+That database holds sign-in sessions and a short-lived cache — never a copy of a task.
+
+**4. Ship it**
+
+```bash
 npm run deploy
 ```
 
-Local:
+Open the URL, sign in, approve the permission screen once, and your tasks are there.
+
+<details>
+<summary>Running it locally instead</summary>
 
 ```bash
-cp .dev.vars.example .dev.vars              # fill in OIDC_CLIENT_SECRET
+cp .dev.vars.example .dev.vars     # add OIDC_CLIENT_SECRET and APP_BASE_URL=http://localhost:8787
 npm run db:migrate:local
-npm run build && npx wrangler dev           # http://localhost:8787
+npm run build && npx wrangler dev  # http://localhost:8787
 ```
 
-## How it works
+Register `http://localhost:8787/auth/callback` as a redirect URI too.
+</details>
 
-### Sign-in (`src/worker/oidc.ts`)
+---
 
-1. `client.discovery()` fetches `/.well-known/openid-configuration` and configures the
-   authorization, token and JWKS endpoints plus the signing algorithms. No endpoint
-   path is hard-coded.
-2. The issuer in the discovery document is asserted to equal `OIDC_ISSUER`, and the
-   client authentication method is chosen from `token_endpoint_auth_methods_supported`.
-3. `buildAuthorizationUrl()` sends `code_challenge` (S256), `state` and `nonce`.
-   The verifier, state and nonce are stored server-side in `auth_states`, single use,
-   ten minute lifetime.
-4. `authorizationCodeGrant()` verifies the `id_token`: signature against the engine's
-   JWKS, `iss`, `aud` = our client id, `exp`, and `nonce` equal to what we sent.
-   `idTokenExpected: true` makes a missing id_token an error. `iss`/`aud`/`exp` are
-   re-asserted in our own code afterwards.
-5. The local user is keyed on `sub` (unique index), never on email. First sign-in
-   creates the row from the `name` and `email` claims; later sign-ins look up by `sub`
-   and refresh those fields.
-6. The access token is stored against this app's own session (`sessions` table, opaque
-   id in an HttpOnly cookie), and refreshed with the refresh token when it is close to
-   expiry — page loads do not re-authenticate.
+## Make it yours
 
-### Engine reads (`src/worker/mcp.ts`)
+This is meant as a starting point. The things people tend to change first:
 
-1. **`probe-tool` first.** It reports the abilities this specific token holds — the
-   engine bounds every token by the signed-in person's role, so two people signing into
-   this same app get different lists. The board is built from that list, not from the
-   scopes that were requested.
-2. **`tools/list`** for discovery. A write control appears only when the ability *and*
-   the tool backing it both exist: an ability without the tool (a different engine
-   version) is as much a no as a tool without the ability. Both checks resolve
-   server-side in `readCapabilities` and arrive with the board as `capabilities`.
-3. **`tools/call`** for the reads and writes the token can actually back.
+**Different columns.** `src/client/components/EngineBoard.tsx` opens with a list of
+columns — each one a title and a rule for which tasks belong in it. Group by tag instead
+of due date if initiatives matter more to you than deadlines, or cut it down to three
+columns.
 
-When neither write is available the page says which of the two reasons it is — the
-engine lacks the tools, or this sign-in predates the app asking for `events:emit` — and
-offers a re-authorize button for the second. A board whose buttons quietly vanish reads
-as broken, so it explains itself instead.
+**A different kind of entity.** Nothing here is task-specific except the tool names in
+`src/worker/tasks.ts`. Point it at `note`, `meeting` or `signal` and you have a board of
+those instead — the reading, caching and permission handling work the same for any
+entity type your engine holds.
 
-Both normal failures are handled explicitly:
+**Read-only.** Remove `events:emit` from the scope list in `src/worker/oidc.ts`. The add
+and complete controls disappear on their own and the board explains why.
 
-- **401** → `{"error":"reauth"}`; the client sends the person back through sign-in
-  rather than rendering an empty dashboard.
-- **Scope denial** (HTTP 403 or a JSON-RPC error that reads as one) → `{"error":"forbidden"}`;
-  that one panel degrades to "Not available for your role" and the rest of the page is
-  untouched.
+**Branding.** Colours are Tailwind classes in `src/client/` — there's no theme file to
+learn first.
 
-### The task board (`src/worker/tasks.ts`)
+---
 
-Two facts about this engine shape the board, both read from `tools/list` and
-`help-tool {type:"task"}` rather than assumed:
+## What it asks permission for
 
-- **The entity type is `task`, singular.** `tasks` is the *search surface* name —
-  `search-tool {include:["tasks"]}`. `list-tool {type:"tasks"}` returns
-  `unknown_entity_type`.
-- **A task has no status field.** The v1.4 shape is `title` + optional `due_at` +
-  optional `done_at`, plus tags and wikilink-derived entity links.
+The first time someone signs in, they see an approval screen. This is all that's on it:
 
-So the columns are **derived** — Overdue / This week / Next 30 days / Later / Done —
-and cards are deliberately *not* drag-reorderable: there is no field a drag between
-date columns could write to, and faking it would be worse than omitting it. The
-interactions that *do* map onto real engine actions are the ones offered:
-
-| Board action | Engine call |
+| | |
 | --- | --- |
-| Add a task | `create-task-tool` (title + optional `due_at`) |
-| Tick a card | `complete-task-tool` |
-| Untick a card | `uncomplete-task-tool` |
+| `openid profile email` | who you are, so the board knows whose session this is |
+| `*:read` | read your tasks |
+| `events:emit` | complete, reopen and create tasks |
 
-The composer appears per column with that column's due window pre-filled, and not at
-all on Overdue or Done — you cannot file something as already late or already
-finished. All three writes need `events:emit`; without it the board is read-only and
-says so.
+It doesn't ask to upload files, act on anyone else's behalf, or touch anything
+administrative. A board has no business holding those, and asking would rightly worry
+whoever approves it.
 
-`list-tool` returns slugs and a frontmatter summary but **no title**, and neither does
-`search-tool` (it returns refs and excerpts). Titles live on the entity, so a board
-costs one `list-tool` call plus one `entity-tool` call per task. Every one of those is
-cached individually, so the N+1 is paid once per cache window rather than once per
-render. Hydration is capped at 45 tasks per request to stay inside the Workers
-subrequest limit; when the engine holds more, the response sets `truncated` and the UI
-says how many it is showing rather than silently truncating.
+Approving happens once per person. If you change the list later, everyone approves
+again — worth knowing before you add a scope.
 
-Completion calls `complete-task-tool` / `uncomplete-task-tool` (both take just a slug),
-then drops every cached read for that token so the next render reflects the engine.
+---
 
-Every read is cached — per isolate, and in the `mcp_cache` D1 table (probe 5 min,
-`tools/list` 10 min, tool calls 60 s). Cache keys include a hash of the access token,
-so two people never share a cached read. The ↻ button bypasses the cache.
+## Good to know
 
-The transport accepts both `application/json` and `text/event-stream` responses, and
-performs the MCP `initialize` handshake best-effort so it works against a strict MCP
-server and a plain JSON-RPC endpoint alike.
+**Everyone sees their own engine, not yours.** The board reads as whoever is signed in,
+so two people opening the same deployment see what their own accounts can see.
 
-## Layout
+**It doesn't hammer your engine.** Reads are cached for a minute or two, so a board left
+open doesn't turn into a busy audit log. The ↻ button forces a fresh read when you want
+one.
 
-```
-src/worker/    index.ts (routes) · oidc.ts · mcp.ts · tasks.ts · db.ts
-src/client/    App.tsx · engine.ts (ability/tool shape handling) · components/
-migrations/    D1 schema — sessions, users, auth state, read cache
-```
+**Large boards.** It loads up to 45 tasks at a time and tells you when there are more,
+rather than quietly showing you part of the picture.
+
+**Expired sessions** send you back to sign-in instead of showing an empty board.
+
+---
+
+## Under the hood
+
+Cloudflare Workers · Hono · D1 · React · Tailwind. Two ideas carry the whole app:
+
+- **One credential.** The token you get from signing in is the same token used to read
+  your data. There's no API key hidden in the config.
+- **Ask, don't assume.** On load it asks your engine what this token can do and which
+  tools exist, then builds the board from the answer — so it bends around engine
+  versions and user roles instead of breaking on them.
+
+| | |
+| --- | --- |
+| `src/worker/oidc.ts` | signing people in |
+| `src/worker/mcp.ts` | talking to the engine — caching, failures, permissions |
+| `src/worker/tasks.ts` | reading and writing tasks |
+| `src/client/` | the board |
