@@ -1,0 +1,4 @@
+# Copy to `.dev.vars` for local development (`.dev.vars` is git-ignored).
+# In production this is a Worker secret:
+#   npx wrangler secret put OIDC_CLIENT_SECRET
+OIDC_CLIENT_SECRET=

@@ -1,0 +1,38 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "task-board",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-08-01",
+  "compatibility_flags": ["nodejs_compat"],
+
+  "assets": {
+    "directory": "./dist/client",
+    "binding": "ASSETS",
+    // The Worker owns SPA fallback (see src/worker/index.ts) so that /api/* and
+    // /auth/* are never swallowed by index.html.
+    "not_found_handling": "none"
+  },
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "task-board",
+      // Replace with the id printed by `npx wrangler d1 create task-board`.
+      // Local `wrangler dev` ignores this value.
+      "database_id": "92df5dd6-471b-4a5c-8c00-e94b4308f32e",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  "vars": {
+    "OIDC_ISSUER": "https://a-context-engine.on-relote.com",
+    "OIDC_CLIENT_ID": "4212f91f726e1d8b7ba696b2a78a5826",
+    "MCP_ENDPOINT": "https://a-context-engine.on-relote.com/mcp",
+    // Exact origin this app is served from. The redirect URI registered with the
+    // engine is `${APP_BASE_URL}/auth/callback`. Leave unset in dev and the
+    // Worker derives it from the incoming request origin.
+    "APP_BASE_URL": "https://task-board.relotecom.workers.dev"
+  },
+
+  "observability": { "enabled": true }
+}
