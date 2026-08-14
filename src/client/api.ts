@@ -71,6 +71,26 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T
 }
 
+export interface EngineTask {
+  slug: string
+  title: string
+  dueAt: string | null
+  doneAt: string | null
+  tags: string[]
+  notes: string
+  url: string | null
+  reviewStatus: string | null
+  updatedAt: string | null
+  links: Array<{ type: string; slug: string; relation: string | null }>
+}
+
+export interface TaskBoard {
+  tasks: EngineTask[]
+  totalCount: number
+  truncated: boolean
+  cached: boolean
+}
+
 export const api = {
   me: () => request<Me>('/api/me'),
   logout: () => request<{ ok: true }>('/auth/logout', { method: 'POST' }),
@@ -88,6 +108,14 @@ export const api = {
     patch: { title?: string; description?: string; engineRef?: string | null; listId?: string; index?: number },
   ) => request<Board>(`/api/cards/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteCard: (id: string) => request<Board>(`/api/cards/${id}`, { method: 'DELETE' }),
+
+  engineTasks: (refresh = false) =>
+    request<TaskBoard>(`/api/engine/tasks${refresh ? '?refresh=1' : ''}`),
+  setTaskDone: (slug: string, done: boolean) =>
+    request<{ task: EngineTask | null }>(`/api/engine/tasks/${encodeURIComponent(slug)}/done`, {
+      method: 'POST',
+      body: JSON.stringify({ done }),
+    }),
 
   abilities: (refresh = false) =>
     request<{ result: McpToolResult; cached: boolean }>(`/api/engine/abilities${refresh ? '?refresh=1' : ''}`),

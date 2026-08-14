@@ -9,7 +9,8 @@ import {
   refresh as refreshTokens,
   startAuth,
 } from './oidc'
-import { McpError, TTL, callTool, listTools, probe, sweepCache } from './mcp'
+import { McpError, TTL, callTool, invalidateForToken, listTools, probe, sweepCache } from './mcp'
+import { readTaskBoard, setTaskDone } from './tasks'
 import {
   createSession,
   deleteSession,
@@ -394,6 +395,37 @@ app.get('/api/engine/tools', async (c) => {
   try {
     const { result, cached } = await listTools(c.env, c.get('session').access_token, { refresh })
     return c.json({ result, cached })
+  } catch (error) {
+    return engineFailure(error)
+  }
+})
+
+/** The engine's own task entities, shaped into a board. */
+app.get('/api/engine/tasks', async (c) => {
+  try {
+    const board = await readTaskBoard(c.env, c.get('session').access_token, c.req.query('refresh') === '1')
+    return c.json(board)
+  } catch (error) {
+    return engineFailure(error)
+  }
+})
+
+/**
+ * Completing or reopening a task. Needs the `events:emit` ability; a token
+ * without it gets a scope denial, which the client shows on that card without
+ * disturbing the rest of the board.
+ */
+app.post('/api/engine/tasks/:slug/done', async (c) => {
+  const token = c.get('session').access_token
+  const slug = c.req.param('slug')
+  const { done } = await c.req.json<{ done?: boolean }>()
+  if (typeof done !== 'boolean') return c.json({ error: 'done must be a boolean' }, 400)
+
+  try {
+    const task = await setTaskDone(c.env, token, slug, done)
+    // The board it came from is now stale.
+    c.executionCtx.waitUntil(invalidateForToken(c.env, token).catch(() => undefined))
+    return c.json({ task })
   } catch (error) {
     return engineFailure(error)
   }

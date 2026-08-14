@@ -43,19 +43,27 @@ For local development copy `.dev.vars.example` to `.dev.vars` (git-ignored) and 
 ## Scopes requested
 
 ```
-openid profile email *:read briefs:assemble
+openid profile email *:read events:emit
 ```
 
-`openid profile email` identify the person. `*:read` grants reading across the engine.
-`briefs:assemble` is listed separately because assembling a brief is not a read-shaped
-action and `*:read` does not cover it.
+`openid profile email` identify the person. `*:read` grants reading across the engine —
+it covers the `entities:read` that reading `task` entities needs. `events:emit` is
+requested because completing or reopening a task emits an event, and `*:read` does not
+cover a write; a token without it gets a read-only board rather than a broken one.
 
-Deliberately **not** requested: `events:emit`, `files:write`, `signals:write` (this app
-writes nothing back), and anything administrative (`users:manage`, `system:config`).
+`briefs:assemble` is **not** requested. This engine grants no such ability —
+`probe-tool` returns `events:emit`, `entities:read`, `*:read`, `subject:claim`,
+`files:write` — and `tools/list` exposes no brief-assembling tool, so asking for it
+would be asking for a permission that cannot exist. Also not requested: `files:write`
+(this app uploads nothing), `signals:write`, `subject:claim` (we never attribute events
+to someone else), and anything administrative (`users:manage`, `system:config`).
+
+To make the board read-only, drop `events:emit` from `SCOPES` in `src/worker/oidc.ts`;
+the complete/reopen control hides itself when the ability is absent.
 
 Because the app asks for data and not only identity, each person sees an approval
 screen the first time they sign in, listing exactly the above. That is expected, once
-per person.
+per person — and changing the scope list means everyone approves again.
 
 ## Deploy
 
@@ -142,6 +150,33 @@ Both normal failures are handled explicitly:
 - **Scope denial** (HTTP 403 or a JSON-RPC error that reads as one) → `{"error":"forbidden"}`;
   that one panel degrades to "Not available for your role" and the rest of the page is
   untouched.
+
+### The task board (`src/worker/tasks.ts`)
+
+Two facts about this engine shape the board, both read from `tools/list` and
+`help-tool {type:"task"}` rather than assumed:
+
+- **The entity type is `task`, singular.** `tasks` is the *search surface* name —
+  `search-tool {include:["tasks"]}`. `list-tool {type:"tasks"}` returns
+  `unknown_entity_type`.
+- **A task has no status field.** The v1.4 shape is `title` + optional `due_at` +
+  optional `done_at`, plus tags and wikilink-derived entity links.
+
+So the columns are **derived** — Overdue / This week / Next 30 days / Later / Done —
+and engine cards are deliberately *not* drag-reorderable: there is no field a drag
+between date columns could write to. The one interaction that maps onto a real engine
+action is completion, so that is a control on the card.
+
+`list-tool` returns slugs and a frontmatter summary but **no title**, and neither does
+`search-tool` (it returns refs and excerpts). Titles live on the entity, so a board
+costs one `list-tool` call plus one `entity-tool` call per task. Every one of those is
+cached individually, so the N+1 is paid once per cache window rather than once per
+render. Hydration is capped at 45 tasks per request to stay inside the Workers
+subrequest limit; when the engine holds more, the response sets `truncated` and the UI
+says how many it is showing rather than silently truncating.
+
+Completion calls `complete-task-tool` / `uncomplete-task-tool` (both take just a slug),
+then drops every cached read for that token so the next render reflects the engine.
 
 Every read is cached — per isolate, and in the `mcp_cache` D1 table (probe 5 min,
 `tools/list` 10 min, tool calls 60 s). Cache keys include a hash of the access token,

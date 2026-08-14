@@ -183,12 +183,16 @@ export async function rpc(
     sessionKey,
   )
 
-  if (response.status === 401) {
-    sessionIds.delete(sessionKey)
-    throw new McpError('unauthorized', 'The engine rejected the access token (401).', 401)
-  }
-  if (response.status === 403) {
-    throw new McpError('forbidden', 'This account may not perform that action (403).', 403)
+  if (response.status === 401 || response.status === 403) {
+    // Carry a slice of the body: a 403 from the engine is a scope denial, but a
+    // 403 from something in front of it is a network problem wearing the same
+    // status code, and telling them apart from the message matters.
+    const detail = (await response.text().catch(() => '')).slice(0, 300)
+    if (response.status === 401) {
+      sessionIds.delete(sessionKey)
+      throw new McpError('unauthorized', `The engine rejected the access token (401). ${detail}`.trim(), 401)
+    }
+    throw new McpError('forbidden', `Refused by the engine (403). ${detail}`.trim(), 403)
   }
   if (response.status === 404 && sessionIds.get(sessionKey)) {
     // Expired MCP session — drop it so the next attempt re-initializes.
@@ -215,10 +219,15 @@ export async function rpc(
 /** Small per-isolate cache in front of the D1 one, for burst renders. */
 const memory = new Map<string, { value: unknown; expiresAt: number }>()
 
+/**
+ * Keys are `<token hash>:<call hash>`. The token hash leads so that two people
+ * signed into this app never share a cached read, and so a write can drop one
+ * person's whole namespace by prefix.
+ */
 async function cacheKey(accessToken: string, method: string, params: unknown): Promise<string> {
-  // The token hash is part of the key: two people signed into this app hold
-  // different abilities and must never share a cached read.
-  return sha256Hex(`${await sha256Hex(accessToken)}|${method}|${JSON.stringify(params ?? null)}`)
+  const token = await sha256Hex(accessToken)
+  const call = await sha256Hex(`${method}|${JSON.stringify(params ?? null)}`)
+  return `${token}:${call}`
 }
 
 async function cacheGet(env: Env, key: string): Promise<{ hit: boolean; value?: unknown }> {
@@ -250,6 +259,17 @@ async function cachePut(env: Env, key: string, value: unknown, ttlMs: number): P
 
 export async function sweepCache(env: Env): Promise<void> {
   await env.DB.prepare('DELETE FROM mcp_cache WHERE expires_at <= ?').bind(Date.now()).run()
+}
+
+/**
+ * Drop every cached read held for this token. Called after a write so the next
+ * render reflects what the engine now holds rather than what it held a minute
+ * ago. Writes are rare, so wiping the namespace beats tracking dependencies.
+ */
+export async function invalidateForToken(env: Env, accessToken: string): Promise<void> {
+  const prefix = `${await sha256Hex(accessToken)}:`
+  for (const key of memory.keys()) if (key.startsWith(prefix)) memory.delete(key)
+  await env.DB.prepare('DELETE FROM mcp_cache WHERE key LIKE ?').bind(`${prefix}%`).run()
 }
 
 export interface CallOptions {

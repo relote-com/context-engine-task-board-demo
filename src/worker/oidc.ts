@@ -4,15 +4,24 @@ import * as client from 'openid-client'
  * Scopes this app asks for.
  *
  *   openid profile email  – identify the person
- *   *:read                – read across the engine
- *   briefs:assemble       – assembling a brief is not a read-shaped action, so
- *                           `*:read` does not cover it and it is listed on its own
+ *   *:read                – read across the engine (covers entities:read, which
+ *                           is what reading `task` entities needs)
+ *   events:emit           – completing and reopening a task emits an event, and
+ *                           `*:read` does not cover a write. Requested because
+ *                           the board does write that one thing back; without it
+ *                           the complete/reopen control hides itself and the
+ *                           board is read-only.
  *
- * Deliberately NOT requested: events:emit, files:write, signals:write (this app
- * writes nothing back to the engine), and anything administrative such as
- * users:manage or system:config.
+ * `briefs:assemble` is deliberately NOT requested: this engine grants no such
+ * ability (`probe-tool` returns events:emit, entities:read, *:read,
+ * subject:claim, files:write) and exposes no brief-assembling tool, so asking
+ * would be asking for a permission that cannot exist.
+ *
+ * Also not requested: files:write (this app uploads nothing), signals:write,
+ * subject:claim (we never attribute events to someone else), and anything
+ * administrative such as users:manage or system:config.
  */
-export const SCOPES = 'openid profile email *:read briefs:assemble'
+export const SCOPES = 'openid profile email *:read events:emit'
 
 export const CALLBACK_PATH = '/auth/callback'
 

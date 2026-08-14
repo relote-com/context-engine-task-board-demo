@@ -1,10 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
-import { ReauthRequired, ScopeDenied, api, signIn, type Board as BoardData, type Card, type Me } from './api'
+import {
+  ReauthRequired,
+  ScopeDenied,
+  api,
+  signIn,
+  type Board as BoardData,
+  type Card,
+  type EngineTask,
+  type Me,
+  type TaskBoard,
+} from './api'
 import { extractAbilities, hasAbility, looksLikeBriefAssembler, type McpTool } from './engine'
 import Board from './components/Board'
 import CardDialog from './components/CardDialog'
+import EngineBoard from './components/EngineBoard'
 import EnginePanel from './components/EnginePanel'
+import TaskDialog from './components/TaskDialog'
 import { Badge, Button, Spinner } from './components/ui'
 
 export default function App() {
@@ -15,6 +27,12 @@ export default function App() {
   const [tools, setTools] = useState<McpTool[]>([])
   const [toolsError, setToolsError] = useState<string | null>(null)
   const [engineLoading, setEngineLoading] = useState(false)
+  const [taskBoard, setTaskBoard] = useState<TaskBoard | null>(null)
+  const [taskError, setTaskError] = useState<string | null>(null)
+  const [taskLoading, setTaskLoading] = useState(false)
+  const [openTaskSlug, setOpenTaskSlug] = useState<string | null>(null)
+  const [savingTask, setSavingTask] = useState(false)
+  const [view, setView] = useState<'engine' | 'local'>('engine')
   const [openCardId, setOpenCardId] = useState<string | null>(null)
   const [calledTools, setCalledTools] = useState<string[]>([])
   const [reauth, setReauth] = useState(false)
@@ -73,11 +91,67 @@ export default function App() {
     [guard],
   )
 
+  const loadTasks = useCallback(
+    async (refresh = false) => {
+      setTaskLoading(true)
+      try {
+        const data = await guard(() => api.engineTasks(refresh))
+        if (data) {
+          setTaskBoard(data)
+          setTaskError(null)
+        }
+      } catch (failure) {
+        setTaskError((failure as Error).message)
+      } finally {
+        setTaskLoading(false)
+      }
+    },
+    [guard],
+  )
+
   useEffect(() => {
     if (!me?.authenticated) return
     void guard(() => api.board()).then((data) => data && setBoard(data)).catch(() => undefined)
     void loadEngine()
-  }, [me?.authenticated, guard, loadEngine])
+    void loadTasks()
+  }, [me?.authenticated, guard, loadEngine, loadTasks])
+
+  /** Completing a task needs events:emit; probe-tool says whether we have it. */
+  const canWriteTasks = useMemo(
+    () => abilities.length > 0 && hasAbility(abilities, 'events:emit'),
+    [abilities],
+  )
+
+  const toggleTaskDone = useCallback(
+    async (task: EngineTask, done: boolean) => {
+      setSavingTask(true)
+      try {
+        const result = await guard(() => api.setTaskDone(task.slug, done))
+        if (result?.task) {
+          const updated = result.task
+          setTaskBoard((current) =>
+            current
+              ? { ...current, tasks: current.tasks.map((t) => (t.slug === updated.slug ? updated : t)) }
+              : current,
+          )
+        }
+      } catch (failure) {
+        setError(
+          failure instanceof ScopeDenied
+            ? `The engine would not change "${task.title}": ${failure.message}`
+            : (failure as Error).message,
+        )
+      } finally {
+        setSavingTask(false)
+      }
+    },
+    [guard],
+  )
+
+  const openTask = useMemo(
+    () => taskBoard?.tasks.find((task) => task.slug === openTaskSlug) ?? null,
+    [taskBoard, openTaskSlug],
+  )
 
   const mutate = useCallback(
     (work: () => Promise<BoardData>) =>
@@ -132,6 +206,25 @@ export default function App() {
           </div>
         </div>
 
+        <div className="ml-4 flex gap-1 rounded-lg bg-white/5 p-1 text-xs">
+          {(
+            [
+              ['engine', 'Engine tasks'],
+              ['local', 'My board'],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              onClick={() => setView(value)}
+              className={`rounded-md px-3 py-1.5 transition ${
+                view === value ? 'bg-slate-800 text-slate-100 shadow-sm' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
         <div className="ml-auto flex items-center gap-3">
           {calledTools.length > 0 && (
             <span className="hidden text-[11px] text-slate-500 lg:inline" title={calledTools.join(', ')}>
@@ -166,7 +259,17 @@ export default function App() {
       <main className="flex min-h-0 flex-1 flex-col lg:flex-row">
         {/* min-w-0 so the horizontally scrolling board cannot push the panel off-screen */}
         <div className="min-h-0 min-w-0 flex-1">
-          {board ? (
+          {view === 'engine' ? (
+            <EngineBoard
+              board={taskBoard}
+              loading={taskLoading}
+              error={taskError}
+              canWrite={canWriteTasks}
+              onRefresh={() => void loadTasks(true)}
+              onToggleDone={toggleTaskDone}
+              onOpen={(task) => setOpenTaskSlug(task.slug)}
+            />
+          ) : board ? (
             <Board
               board={board}
               briefedCardIds={new Set()}
@@ -199,6 +302,16 @@ export default function App() {
           }}
         />
       </main>
+
+      {openTask && (
+        <TaskDialog
+          task={openTask}
+          canWrite={canWriteTasks}
+          busy={savingTask}
+          onClose={() => setOpenTaskSlug(null)}
+          onToggleDone={(done) => void toggleTaskDone(openTask, done)}
+        />
+      )}
 
       {openCard && (
         <CardDialog
