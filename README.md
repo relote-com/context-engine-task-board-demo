@@ -57,7 +57,32 @@ Because the app asks for data and not only identity, each person sees an approva
 screen the first time they sign in, listing exactly the above. That is expected, once
 per person.
 
-## Setup
+## Deploy
+
+The D1 database (`task-board`, `92df5dd6-471b-4a5c-8c00-e94b4308f32e`) already exists on
+the Relote account and the schema in `migrations/0001_init.sql` is already applied —
+`wrangler.jsonc` points at it and `d1_migrations` records `0001_init.sql`, so a later
+`npm run db:migrate` is a no-op rather than a re-run.
+
+Two things remain: set the secret, and ship the Worker.
+
+### From the CLI
+
+```bash
+npx wrangler secret put OIDC_CLIENT_SECRET
+npm run deploy                              # vite build && wrangler deploy
+```
+
+### From the dashboard (Workers Builds)
+
+1. **Workers & Pages → Create → Import a repository** and pick
+   `relote-com/context-engine-task-board-demo`, branch `claude/task-board-context-engine-lsgao8`.
+2. Build command `npm run build`, deploy command `npx wrangler deploy`.
+   The bindings come from `wrangler.jsonc`; nothing to configure by hand.
+3. **Settings → Variables and Secrets → Add → Secret**: `OIDC_CLIENT_SECRET`.
+   Sign-in returns a configuration error on the sign-in screen until this is set.
+
+### Starting from scratch elsewhere
 
 ```bash
 npm install
